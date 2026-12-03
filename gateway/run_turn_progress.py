@@ -406,7 +406,7 @@ class GatewayTurnProgressMixin:
     class _TaskCardState:
         """Task-card rail state for ``_send_native_task_card_progress``."""
         adapter: Any
-        tasks: dict[str, dict[str, str]] = dataclasses.field(default_factory=dict)
+        tasks: dict[str, dict[str, Any]] = dataclasses.field(default_factory=dict)
         task_order: list[str] = dataclasses.field(default_factory=list)
         fallback_msg_id: Optional[str] = None
         native_failed: bool = False
@@ -424,22 +424,34 @@ class GatewayTurnProgressMixin:
             text = re.sub(r"\s+", " ", str(value or "")).strip()
             return text if len(text) <= limit else text[: limit - 3].rstrip() + "..."
 
-        def visible_tasks(self) -> list[dict[str, str]]:
+        def visible_tasks(self) -> list[dict[str, Any]]:
             return [self.tasks[task_id] for task_id in self.task_order[-8:]]
 
         def fallback_text(self) -> str:
             labels = {"in_progress": t("gateway.progress.task_status_running"),
                       "complete": t("gateway.progress.task_status_complete"),
                       "error": t("gateway.progress.task_status_error")}
-            lines = [t("gateway.progress.task_line", title=task["title"], status=labels.get(task["status"], task["status"]))
+            lines = [t("gateway.progress.task_line",
+                       title=f"{task['title']}: {task['details']}" if task.get("details") else task["title"],
+                       status=labels.get(task["status"], task["status"]))
                      for task in self.visible_tasks()]
             return t("gateway.progress.task_card_title") + "\n" + "\n".join(lines)
 
-        def _upsert(self, call_id: str, title: str) -> dict[str, str]:
+        def card_title(self) -> str:
+            """The running row's title while a tool runs; the static card title once idle."""
+            running = [task for task in self.visible_tasks() if task.get("status") == "in_progress"]
+            return running[-1]["title"] if running else t("gateway.progress.task_card_title")
+
+        def _upsert(self, call_id: str, title: str, **extra: Any) -> dict[str, Any]:
             if call_id not in self.tasks:
                 self.task_order.append(call_id)
-            self.tasks[call_id] = {"id": call_id, "title": self._compact(title), "status": "in_progress"}
-            return self.tasks[call_id]
+            task: dict[str, Any] = {"id": call_id, "title": self._compact(title), "status": "in_progress"}
+            if extra.get("details"):
+                task["details"] = self._compact(extra["details"], 200)
+            if extra.get("sources"):
+                task["sources"] = list(extra["sources"])
+            self.tasks[call_id] = task
+            return task
 
         def apply_event(self, raw: Any) -> bool:
             event_type = raw.get("type") if isinstance(raw, dict) else None
@@ -451,6 +463,9 @@ class GatewayTurnProgressMixin:
                 call_id = f"anonymous_{self.anonymous_seq}"
             tool_name = str(raw.get("tool_name") or "tool")
             if event_type == "tool.started":
+                if raw.get("title"):  # enriched start (gateway.task_card_enrich): friendly row
+                    self._upsert(call_id, raw["title"], details=raw.get("details"), sources=raw.get("sources"))
+                    return True
                 preview = self._compact(raw.get("preview"), 64)
                 self._upsert(call_id, f"{tool_name} - {preview}" if preview else tool_name)
                 return True
@@ -458,6 +473,11 @@ class GatewayTurnProgressMixin:
             # of guessing a same-name pending call.
             task = self.tasks.get(call_id) or self._upsert(call_id, tool_name)
             task["status"] = "error" if raw.get("is_error") else "complete"
+            if raw.get("output"):
+                task["output"] = self._compact(raw["output"], 200)
+            if raw.get("sources"):
+                from gateway.task_card_enrich import merge_sources
+                task["sources"] = merge_sources(task.get("sources"), raw["sources"])
             return True
 
     async def _task_card_send_or_edit_fallback(self, st) -> None:
@@ -510,7 +530,8 @@ class GatewayTurnProgressMixin:
                 return
         if not st.native_failed:
             result = await st.adapter.send_native_task_card_progress(
-                chat_id=ctx.source.chat_id, tasks=st.visible_tasks(), title=t("gateway.progress.task_card_title"),
+                chat_id=ctx.source.chat_id, tasks=st.visible_tasks(),
+                title=st.card_title() if hasattr(st, "card_title") else t("gateway.progress.task_card_title"),
                 reply_to=ctx._progress_reply_to, metadata=ctx._progress_metadata, fallback_text=st.fallback_text(),
             )
             if getattr(result, "success", False):
@@ -1031,11 +1052,11 @@ class GatewayTurnProgressMixin:
         """Queue an ID-correlated native progress start from the agent thread."""
         if not self._native_card_gate():
             return
-        from agent.display import build_tool_preview
+        from gateway.task_card_enrich import start_fields
         name = str(tool_name or "tool")
         self._ctx.progress_queue.put({
             "type": "tool.started", "tool_call_id": str(call_id or ""), "tool_name": name,
-            "preview": build_tool_preview(name, args or {}, max_len=64) or "",
+            **start_fields(name, args),
         })
 
     def native_tool_complete_callback(self, call_id, tool_name, args, result):
@@ -1044,9 +1065,11 @@ class GatewayTurnProgressMixin:
             return
         from agent.display import _detect_tool_failure
         name = str(tool_name or "tool")
-        is_error, _ = _detect_tool_failure(name, result)
+        from gateway.task_card_enrich import complete_fields
+        is_error, suffix = _detect_tool_failure(name, result)
         self._ctx.progress_queue.put({
             "type": "tool.completed", "tool_call_id": str(call_id or ""), "tool_name": name, "is_error": bool(is_error),
+            **complete_fields(name, result, bool(is_error), suffix),
         })
 
     def combined_tool_start_callback(self, call_id, tool_name, args):

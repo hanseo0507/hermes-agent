@@ -2129,9 +2129,15 @@ class SlackAdapter(SlackSocketLifecycleMixin, SlackVaultCodeMixin, BasePlatformA
         status = str(task.get("status") or "in_progress")
         status = status if status in {"in_progress", "complete", "error"} else "in_progress"
         task_id = str(task.get("id") or task.get("task_id") or "task")
-        return {
+        chunk: dict[str, Any] = {
             "type": "task_update", "id": task_id, "title": str(task.get("title") or task_id)[:256],
             "status": status}
+        for field in ("details", "output"):  # plain strings in a stream chunk (rich_text in a block)
+            if task.get(field):
+                chunk[field] = str(task[field])[:500]
+        if isinstance(task.get("sources"), list) and task["sources"]:
+            chunk["sources"] = [s for s in task["sources"] if isinstance(s, dict) and s.get("url")][:5]
+        return chunk
 
     async def _stop_native_task_card_stream(
         self, key: tuple[str, str, str], stream: _NativeTaskCardStream) -> None:

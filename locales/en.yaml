@@ -899,6 +899,7 @@ gateway:
     task_status_error: "error"
     task_line: "- {title} - {status}"
     task_card_title: "Hermes is working"
+    task_output_results: "{count} results"
 
   pairing:
     validity_hour: "{hours} hour"

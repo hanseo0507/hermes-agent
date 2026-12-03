@@ -351,10 +351,6 @@ def _compute_tool_definitions(enabled_toolsets: Optional[list[str]] = None, disa
     if not quiet_mode:
         print(f"🛠️  Final tool selection ({len(filtered_tools)} tools): {', '.join(_last_resolved_tool_names)}"
               if filtered_tools else "🛠️  No tools selected (all filtered out or unavailable)")
-    # display.tool_intent: optional per-call "why" shown as a progress step (tools/tool_intent.py).
-    from tools import tool_intent
-    if tool_intent.enabled():
-        filtered_tools = tool_intent.inject(filtered_tools)
     # Normalize schema shapes llama.cpp's grammar converter rejects (bare
     # "type": "object", string-valued nodes from malformed MCP servers).
     try:

@@ -312,8 +312,6 @@ def handle_function_call(
     function_args = coerce_tool_args(function_name, function_args)
     if not isinstance(function_args, dict):
         function_args = {}
-    from tools.tool_intent import strip as _strip_intent  # display-only arg, never reaches the tool
-    function_args = _strip_intent(function_name, function_args)
     trace = list(tool_request_middleware_trace or [])
     function_name = _LEGACY_TOOL_ALIASES.get(function_name, function_name)
     ids = CallIds(task_id, session_id, tool_call_id, turn_id, api_request_id, conversation_id)

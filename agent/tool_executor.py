@@ -1707,6 +1707,18 @@ class _SequentialDispatch:
 
 
 def _resolve_sequential_dispatch(agent, ref: _ToolCallRef, messages: list) -> _SequentialDispatch:
+    """:func:`_resolve_sequential_dispatch_raw`, with the display-only ``intent`` arg stripped
+    before ANY executor sees it (inline, delegate, context-engine and memory-provider tools
+    never pass through ``handle_function_call``)."""
+    from tools.tool_intent import strip as strip_intent
+
+    dispatch = _resolve_sequential_dispatch_raw(agent, ref, messages)
+    execute, name = dispatch.execute, ref.name
+    dispatch.execute = lambda next_args: execute(strip_intent(name, next_args))
+    return dispatch
+
+
+def _resolve_sequential_dispatch_raw(agent, ref: _ToolCallRef, messages: list) -> _SequentialDispatch:
     """Pick the execute callable for one sequential call and start its spinner. Precedence:
     inline agent-level tools, delegate_task, context-engine tools, memory-provider tools,
     then the registry."""

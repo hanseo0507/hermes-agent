@@ -48,12 +48,20 @@ def merge_sources(*groups: Any) -> list[dict[str, str]]:
 
 def start_fields(tool_name: str, args: Any) -> dict[str, Any]:
     """Row fields known when a tool call starts."""
-    from agent.display import build_tool_preview, get_tool_verb, verb_drops_preview
+    from agent.display import build_tool_preview, get_tool_emoji, get_tool_verb, verb_drops_preview
+    from tools.tool_intent import read as read_intent, strip as strip_intent
 
     args = args if isinstance(args, dict) else {}
+    intent = read_intent(args)
+    args = strip_intent(tool_name, args)  # the intent is the title, not part of the target preview
     preview = build_tool_preview(tool_name, args, max_len=64) or ""
     verb = get_tool_verb(tool_name)
-    fields: dict[str, Any] = {"preview": preview, "title": verb or tool_name}
+    title = verb or tool_name
+    if intent:
+        # Model-written purpose ("why"), keeping the verb's leading emoji as the category icon.
+        lead = verb.split(" ", 1)[0] if verb and " " in verb and not verb[0].isalnum() else ""
+        title = f"{lead or get_tool_emoji(tool_name)} {intent}"
+    fields: dict[str, Any] = {"preview": preview, "title": title}
     if preview and not (verb and verb_drops_preview(tool_name)):
         fields["details"] = preview
     urls: list[Any] = []

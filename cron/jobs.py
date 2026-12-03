@@ -42,7 +42,7 @@ from cron.jobs_normalize import (
 )
 from cron import jobs_time
 from cron.scheduler_ownership import _claim_owner_is_dead
-from cron import extra_fire, jobs_error_text, store_health
+from cron import extra_fire, jobs_error_text, origin_thread, store_health
 from typing import Optional, Dict, List, Any, Callable, Set, Tuple, Union, Collection
 
 logger = logging.getLogger(__name__)
@@ -1805,8 +1805,8 @@ def create_job(
 ) -> dict[str, Any]:
     """Create a new cron job and return the stored record.
 
-    deliver defaults to "origin" when ``origin`` is given, else "local"; repeat None = forever.
-    script: stdout is injected as prompt context, or with ``no_agent=True`` IS the job (stdout
+    deliver defaults to "origin" when ``origin`` is given (a Slack thread origin is stored as its
+    concrete thread, cron/origin_thread.py), else "local"; repeat None = forever. script: stdout is injected as prompt context, or with ``no_agent=True`` IS the job (stdout
     delivered verbatim, requires ``script``). context_from: job id(s) whose latest output is
     injected. workdir: absolute cwd for tools/scripts. monitor_script/monitor_url: cheap monitor
     source run FIRST each tick; unchanged output suppresses the agent run (mutually exclusive,
@@ -1828,8 +1828,7 @@ def create_job(
     repeat = normalize_repeat_value(repeat)
     if parsed_schedule["kind"] == "once" and repeat is None:
         repeat = 1
-    if deliver is None:
-        deliver = "origin" if origin else "local"
+    deliver = origin_thread.pin_origin_thread(("origin" if origin else "local") if deliver is None else deliver, origin)
     job_id = uuid.uuid4().hex[:12]
     now = _hermes_now().isoformat()
 
@@ -1903,7 +1902,7 @@ def create_job(
     # jobs.
     for key, value in (
         ("attach_to_session", normalized_attach), ("reasoning_effort", normalized_reasoning_effort),
-        ("failure_deliver", f["failure_deliver"]), ("interpreter", f["interpreter"]),
+        ("failure_deliver", origin_thread.pin_origin_thread(f["failure_deliver"], origin)), ("interpreter", f["interpreter"]),
         ("timezone", f["timezone"]), ("grace_minutes", f["grace_minutes"]),
         ("catch_up", f["catch_up"]), ("wrap_response", f["wrap_response"]),
     ):
@@ -2007,6 +2006,7 @@ def _normalize_job_updates(job: dict[str, Any], updates: dict[str, Any]) -> None
     for key, norm in _UPDATE_FIELD_NORMALIZERS.items():
         if key in updates:
             updates[key] = norm(updates[key])
+    origin_thread.pin_deliver_updates(updates, job)
     if "repeat" in updates:
         _rp = updates["repeat"]
         completed = (job.get("repeat") or {}).get("completed", 0)

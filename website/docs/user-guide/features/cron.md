@@ -693,7 +693,9 @@ When scheduling jobs, you specify where the output goes:
 | `"telegram:-100123:1"` | The forum's General topic | Posts top-level even when the job was created in a topic |
 | `"discord"` | Discord home channel | Uses `DISCORD_HOME_CHANNEL` |
 | `"discord:#engineering"` | Specific Discord channel | By channel name |
-| `"slack"` | Slack home channel | |
+| `"slack"` | Slack home channel | Posts top-level |
+| `"slack:C0123ABC"` | Specific Slack channel | Top-level; on the job's own origin chat (not the home channel) it keeps the origin thread |
+| `"slack:C0123ABC:1700000000.000100"` | Specific Slack thread | `chat_id:thread_ts` format |
 | `"whatsapp"` | WhatsApp home | |
 | `"signal"` | Signal | |
 | `"matrix"` | Matrix home room | |
@@ -713,6 +715,12 @@ When scheduling jobs, you specify where the output goes:
 | `"all"` | Fan out to every connected home channel | Resolved at fire time |
 | `"telegram,discord"` | Fan out to a specific set of channels | Comma-separated list |
 | `"origin,all"` | Deliver to the origin **plus** every other connected channel | Combine any tokens |
+
+A job created inside a Slack thread with `deliver` omitted or `origin` is stored with that thread
+pinned: the saved `deliver` (and the `cronjob` tool's reply) reads `slack:<chat_id>:<thread_ts>`, so
+every report goes back into the thread, the home channel included. The same applies when an update
+re-addresses a job to `origin`. For a top-level post, write `slack` (home channel) or
+`slack:<chat_id>`. Jobs saved earlier as `deliver: origin` keep their stored routing.
 
 The agent's final response is automatically delivered to the configured `deliver:` target — the agent does not send messages itself, so there is nothing to call in the cron prompt.
 
